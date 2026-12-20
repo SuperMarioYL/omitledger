@@ -21,6 +21,7 @@ var listCmd = &cobra.Command{
 agent-stated reason, target file, category, and re-request status. This is the
 view that lets a reviewer see, at a glance, what the agent chose NOT to do and
 why.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		st, err := openStore()
 		if err != nil {

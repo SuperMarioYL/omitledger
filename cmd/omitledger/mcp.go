@@ -18,7 +18,7 @@ ledger as tools agents call directly instead of shelling out:
 
   record_omission  — record a deliberate omission with the agent-stated reason
   list_omissions   — list recorded omissions, oldest first (JSON array)
-  reopen_omission  — re-request an omission; appends to reopen.jsonl beside the ledger
+  reopen_omission  — re-request an omission; appends to the per-ledger reopen log beside the ledger
 
 The server speaks MCP over stdin/stdout, so point your MCP client at:
 
@@ -26,6 +26,7 @@ The server speaks MCP over stdin/stdout, so point your MCP client at:
 
 and it serves the ledger at the resolved store path (--store / OMITLEDGER_STORE),
 exactly like the CLI commands. The interactive TUI viewer is not implemented yet.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		st, err := openStore()
 		if err != nil {

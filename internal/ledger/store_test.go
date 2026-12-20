@@ -215,7 +215,7 @@ func TestAppendReinject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append1: %v", err)
 	}
-	if want := filepath.Join(dir, ReopenLogName); path != want {
+	if want := filepath.Join(dir, "ledger.db"+ReopenLogSuffix); path != want {
 		t.Fatalf("reinject path = %q, want %q", path, want)
 	}
 
@@ -453,7 +453,7 @@ func TestReopenLogPathFollowsStore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReopenLogPath(%q): %v", dbPath, err)
 		}
-		if want := filepath.Join(filepath.Dir(dbPath), ReopenLogName); got != want {
+		if want := filepath.Join(filepath.Dir(dbPath), filepath.Base(dbPath)+ReopenLogSuffix); got != want {
 			t.Fatalf("ReopenLogPath(%q) = %q, want %q", dbPath, got, want)
 		}
 	}
@@ -467,7 +467,7 @@ func TestReopenLogPathFollowsStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReopenLogPath(default): %v", err)
 	}
-	if want := filepath.Join(wd, ".omitledger", ReopenLogName); def != want {
+	if want := filepath.Join(wd, ".omitledger", "ledger.db"+ReopenLogSuffix); def != want {
 		t.Fatalf("default reopen log = %q, want %q", def, want)
 	}
 
@@ -477,8 +477,31 @@ func TestReopenLogPathFollowsStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReopenLogPath(tilde): %v", err)
 	}
-	if want := filepath.Join(dir, "global", ReopenLogName); home != want {
+	if want := filepath.Join(dir, "global", "ledger.db"+ReopenLogSuffix); home != want {
 		t.Fatalf("tilde reopen log = %q, want %q", home, want)
+	}
+}
+
+// m16: each ledger gets its own reopen log named after the DB basename, so two
+// stores in one directory never share re-request events.
+func TestReopenLogPathDistinctPerLedger(t *testing.T) {
+	dir := t.TempDir()
+	a, err := ReopenLogPath(filepath.Join(dir, "a.db"))
+	if err != nil {
+		t.Fatalf("ReopenLogPath(a): %v", err)
+	}
+	b, err := ReopenLogPath(filepath.Join(dir, "b.db"))
+	if err != nil {
+		t.Fatalf("ReopenLogPath(b): %v", err)
+	}
+	if a == b {
+		t.Fatalf("two ledgers share one reopen log: %q", a)
+	}
+	if want := filepath.Join(dir, "a.db"+ReopenLogSuffix); a != want {
+		t.Fatalf("a log = %q, want %q", a, want)
+	}
+	if want := filepath.Join(dir, "b.db"+ReopenLogSuffix); b != want {
+		t.Fatalf("b log = %q, want %q", b, want)
 	}
 }
 

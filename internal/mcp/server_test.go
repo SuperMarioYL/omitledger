@@ -135,18 +135,21 @@ func TestMCPServerRoundTrip(t *testing.T) {
 		t.Fatalf("list_omissions = %+v", records)
 	}
 
-	// reopen.jsonl gained one re-injection event, matching the CLI path.
-	logPath := filepath.Join(filepath.Dir(st.Path()), ledger.ReopenLogName)
+	// The per-ledger reopen log gained one re-injection event, matching the CLI path.
+	logPath, err := ledger.ReopenLogPath(st.Path())
+	if err != nil {
+		t.Fatalf("reopen log path: %v", err)
+	}
 	events, err := readJSONLLines(logPath)
 	if err != nil {
 		t.Fatalf("read reopen log: %v", err)
 	}
 	if len(events) != 1 {
-		t.Fatalf("reopen.jsonl has %d event(s), want 1", len(events))
+		t.Fatalf("reopen log has %d event(s), want 1", len(events))
 	}
 	var event ledger.Omission
 	if err := json.Unmarshal([]byte(events[0]), &event); err != nil {
-		t.Fatalf("reopen.jsonl line is not JSON: %v", err)
+		t.Fatalf("reopen log line is not JSON: %v", err)
 	}
 	if event.Status != ledger.StatusReopened || event.ReopenNote != "needs the test" {
 		t.Fatalf("reopen event = %+v", event)

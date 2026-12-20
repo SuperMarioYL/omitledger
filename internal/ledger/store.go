@@ -37,6 +37,9 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkReopenLogCollision(abs); err != nil {
+		return nil, err
+	}
 	dir := filepath.Dir(abs)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create ledger dir %s: %w", dir, err)
@@ -319,34 +322,51 @@ func (s *Store) Resolve(id string) (Omission, error) {
 	return o, nil
 }
 
-// ReopenLogName is the re-injection log file, kept next to the ledger DB.
-// Every reopen appends one JSON line per re-request event; the agent skill
-// reads it at the next session start and re-requests the listed items.
-const ReopenLogName = "reopen.jsonl"
+// ReopenLogSuffix is appended to the resolved ledger DB basename to form the
+// per-ledger re-injection log filename (ledger.db -> ledger.db.reopen.jsonl).
+// Each ledger gets its own log, so stores sharing a directory never share
+// events and a store named reopen.jsonl cannot collide with its log. Every
+// reopen appends one JSON line per re-request event; the agent skill reads it
+// at the next session start and re-requests the listed items.
+const ReopenLogSuffix = ".reopen.jsonl"
 
-// ReopenLogPath returns the absolute path of the re-injection log for the ledger
-// at ledgerPath (the same resolution Open applies: empty means the default
-// store, a leading ~ expands to $HOME). The log always lives next to the DB, so
-// this is the authoritative answer for consumers such as the agent skill — they
-// must not assume the default .omitledger/ spelling, which a --store or
-// OMITLEDGER_STORE override silently invalidates.
+// ReopenLogPath returns the absolute path of the per-ledger re-injection log for
+// the ledger at ledgerPath (the same resolution Open applies: empty means the
+// default store, a leading ~ expands to $HOME). The log always lives next to
+// the DB and is named after it, so this is the authoritative answer for
+// consumers such as the agent skill — they must not assume the default
+// .omitledger/ spelling, which a --store or OMITLEDGER_STORE override silently
+// invalidates.
 func ReopenLogPath(ledgerPath string) (string, error) {
 	abs, err := resolveStorePath(ledgerPath)
 	if err != nil {
 		return "", err
 	}
+	if err := checkReopenLogCollision(abs); err != nil {
+		return "", err
+	}
 	return reopenLogPath(abs), nil
 }
 
-// reopenLogPath places the re-injection log beside the resolved ledger DB.
+// reopenLogPath places the per-ledger re-injection log beside the resolved
+// ledger DB, deriving its name from the DB basename.
 func reopenLogPath(absDBPath string) string {
-	return filepath.Join(filepath.Dir(absDBPath), ReopenLogName)
+	return filepath.Join(filepath.Dir(absDBPath), filepath.Base(absDBPath)+ReopenLogSuffix)
 }
 
-// AppendReinject appends o as one JSON line to <ledger-dir>/reopen.jsonl and
-// returns the log path. The log is append-only history — one event per
-// re-request with its note, not latest state; a consumer wanting current
-// re-requests dedupes by id.
+// checkReopenLogCollision rejects a resolved store path that would also be its
+// own re-injection log, so a database can never receive appended event bytes.
+func checkReopenLogCollision(absDBPath string) error {
+	if logPath := reopenLogPath(absDBPath); absDBPath == logPath {
+		return fmt.Errorf("store path %s collides with its re-injection log path; choose a different --store path", absDBPath)
+	}
+	return nil
+}
+
+// AppendReinject appends o as one JSON line to the per-ledger reopen log
+// (<db-basename>.reopen.jsonl beside the DB) and returns the log path. The log
+// is append-only history — one event per re-request with its note, not latest
+// state; a consumer wanting current re-requests dedupes by id.
 func (s *Store) AppendReinject(o Omission) (string, error) {
 	line, err := json.Marshal(o)
 	if err != nil {

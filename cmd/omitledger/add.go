@@ -26,6 +26,7 @@ This is the command the agent skill snippet shells out to whenever the agent
 chooses to minimize — e.g. omitting a test, skipping a file, excluding a
 section. Capturing the omission here, at decision time, is what makes the
 ledger a queryable audit surface instead of a lost chat message.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		st, err := openStore()
 		if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -169,13 +170,17 @@ func TestReopenCommandAppendsReinjectionLog(t *testing.T) {
 	if err := reopenCmd.RunE(reopenCmd, []string{"1"}); err != nil {
 		t.Fatalf("reopen run: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), ledger.ReopenLogName))
+	logPath, err := ledger.ReopenLogPath(path)
 	if err != nil {
-		t.Fatalf("reopen.jsonl not written next to the ledger: %v", err)
+		t.Fatalf("reopen log path: %v", err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("per-ledger reopen log not written next to the ledger: %v", err)
 	}
 	var rec ledger.Omission
 	if err := json.Unmarshal(data[:len(data)-1], &rec); err != nil { // drop trailing \n
-		t.Fatalf("reopen.jsonl line is not JSON: %v\n%s", err, data)
+		t.Fatalf("reopen log line is not JSON: %v\n%s", err, data)
 	}
 	if rec.Item != "parser unit test" || rec.ReopenNote != "needs the test" || rec.Status != ledger.StatusReopened {
 		t.Fatalf("reinject record = %+v", rec)
@@ -234,7 +239,10 @@ func TestReopenLogCommandPrintsStoreAdjacentPath(t *testing.T) {
 			t.Errorf("reopen-log run: %v", err)
 		}
 	})
-	want := filepath.Join(filepath.Dir(path), ledger.ReopenLogName)
+	want, err := ledger.ReopenLogPath(path)
+	if err != nil {
+		t.Fatalf("reopen log path: %v", err)
+	}
 	if got := strings.TrimSpace(out); got != want {
 		t.Fatalf("reopen-log printed %q, want %q", got, want)
 	}
@@ -244,5 +252,385 @@ func TestReopenLogCommandPrintsStoreAdjacentPath(t *testing.T) {
 	}
 	if _, err := os.Stat(want); err != nil {
 		t.Fatalf("reopen log not written at the printed path: %v", err)
+	}
+}
+
+// m15: init must install the skill embedded in the binary to $HOME so it works
+// from any repo, not just the omitledger source clone.
+func TestInitInstallsEmbeddedSkill(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ledgerPath := filepath.Join(t.TempDir(), "ledger.db")
+	storeFlag = ledgerPath
+	defer func() { storeFlag = "" }()
+
+	var runErr error
+	out := captureStdout(t, func() { runErr = run([]string{"init"}) })
+	if runErr != nil {
+		t.Fatalf("init run: %v", runErr)
+	}
+	dest := filepath.Join(home, ".claude", "skills", "omit-ledger", "SKILL.md")
+	wantBytes, err := os.ReadFile(filepath.Join(repoRoot, "skills", "omit-ledger", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read source skill: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatalf("init did not install skill at %s: %v\nstdout:\n%s", dest, err, out)
+	}
+	if !bytes.Equal(got, wantBytes) {
+		t.Fatalf("installed skill bytes differ from skills/omit-ledger/SKILL.md")
+	}
+	if !strings.Contains(out, "omitledger ledger ready: "+ledgerPath) {
+		t.Fatalf("init output lost its ledger-ready line:\n%s", out)
+	}
+	if !strings.Contains(out, "0 omission(s) recorded, 0 open") {
+		t.Fatalf("init output lost its count line:\n%s", out)
+	}
+	if !strings.Contains(out, dest) {
+		t.Fatalf("init output = %q, want the resolved skill destination %q", out, dest)
+	}
+	if _, err := os.Stat(ledgerPath); err != nil {
+		t.Fatalf("init did not create the ledger at %s: %v", ledgerPath, err)
+	}
+
+	// Re-running init is idempotent and leaves the same skill bytes.
+	var rerunErr error
+	out = captureStdout(t, func() { rerunErr = run([]string{"init"}) })
+	if rerunErr != nil {
+		t.Fatalf("second init run: %v", rerunErr)
+	}
+	got, err = os.ReadFile(dest)
+	if err != nil {
+		t.Fatalf("skill missing after second init: %v", err)
+	}
+	if !bytes.Equal(got, wantBytes) {
+		t.Fatalf("second init changed the installed skill bytes")
+	}
+	if !strings.Contains(out, dest) {
+		t.Fatalf("second init output = %q, want %q", out, dest)
+	}
+}
+
+// m16: a store named reopen.jsonl must not become its own re-injection log; the
+// per-ledger log is derived from the DB basename and stays a separate file.
+func TestReopenLogCollisionAvoidedWithStoreNamedReopenJSONL(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "reopen.jsonl")
+	storeFlag = storePath
+	addItem, addReason, addFile, addCategory = "victim", "r", "v.go", "test"
+	defer func() {
+		storeFlag = ""
+		addItem, addReason, addFile, addCategory = "", "", "", ""
+		reopenNote = ""
+	}()
+
+	var addErr error
+	captureStdout(t, func() { addErr = addCmd.RunE(addCmd, nil) })
+	if addErr != nil {
+		t.Fatalf("add run: %v", addErr)
+	}
+
+	var logErr error
+	var logOut string
+	logOut = captureStdout(t, func() { logErr = reopenLogCmd.RunE(reopenLogCmd, nil) })
+	if logErr != nil {
+		t.Fatalf("reopen-log run: %v", logErr)
+	}
+	logPath := strings.TrimSpace(logOut)
+	if logPath == storePath {
+		t.Fatalf("reopen-log printed the DB path itself: %q", logPath)
+	}
+	if want := filepath.Join(dir, "reopen.jsonl"+ledger.ReopenLogSuffix); logPath != want {
+		t.Fatalf("reopen-log printed %q, want %q", logPath, want)
+	}
+
+	var reopenErr error
+	captureStdout(t, func() { reopenErr = reopenCmd.RunE(reopenCmd, []string{"1"}) })
+	if reopenErr != nil {
+		t.Fatalf("reopen run: %v", reopenErr)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("per-ledger reopen log missing at %s: %v", logPath, err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("reopen log has %d line(s), want 1:\n%s", len(lines), data)
+	}
+	var event ledger.Omission
+	if err := json.Unmarshal([]byte(lines[0]), &event); err != nil {
+		t.Fatalf("reopen log line is not JSON: %v", err)
+	}
+	if event.Item != "victim" {
+		t.Fatalf("reopen event item = %q, want victim", event.Item)
+	}
+
+	// The store path is still a valid SQLite ledger and received no event bytes.
+	dbBytes, err := os.ReadFile(storePath)
+	if err != nil {
+		t.Fatalf("read store DB: %v", err)
+	}
+	if bytes.Contains(dbBytes, []byte(`"item":"victim"`)) {
+		t.Fatalf("reopen event JSON was appended into the SQLite database file")
+	}
+	st, err := ledger.Open(storePath)
+	if err != nil {
+		t.Fatalf("store no longer opens as a ledger: %v", err)
+	}
+	defer st.Close()
+	items, err := st.List(ledger.ListFilter{})
+	if err != nil || len(items) != 1 || items[0].Item != "victim" {
+		t.Fatalf("store contents after reopen = %+v (err %v), want the victim record", items, err)
+	}
+}
+
+// m16: two ledgers in one directory must have distinct reopen logs and never
+// share re-request events.
+func TestReopenLogsDistinctForTwoStoresInSameDir(t *testing.T) {
+	dir := t.TempDir()
+	aPath := filepath.Join(dir, "a.db")
+	bPath := filepath.Join(dir, "b.db")
+	defer func() {
+		storeFlag = ""
+		addItem, addReason, addFile, addCategory = "", "", "", ""
+		reopenNote = ""
+	}()
+
+	seed := func(path, item string) {
+		storeFlag = path
+		addItem, addReason, addFile, addCategory = item, "r", "", ""
+		var err error
+		captureStdout(t, func() { err = addCmd.RunE(addCmd, nil) })
+		if err != nil {
+			t.Fatalf("add %s: %v", item, err)
+		}
+	}
+	seed(aPath, "alpha")
+	seed(bPath, "beta")
+
+	logFor := func(path string) string {
+		storeFlag = path
+		var err error
+		var out string
+		out = captureStdout(t, func() { err = reopenLogCmd.RunE(reopenLogCmd, nil) })
+		if err != nil {
+			t.Fatalf("reopen-log %s: %v", path, err)
+		}
+		return strings.TrimSpace(out)
+	}
+	aLog := logFor(aPath)
+	bLog := logFor(bPath)
+	if aLog == bLog {
+		t.Fatalf("two ledgers share one reopen log: %q", aLog)
+	}
+	if want := filepath.Join(dir, "a.db"+ledger.ReopenLogSuffix); aLog != want {
+		t.Fatalf("a.db log = %q, want %q", aLog, want)
+	}
+	if want := filepath.Join(dir, "b.db"+ledger.ReopenLogSuffix); bLog != want {
+		t.Fatalf("b.db log = %q, want %q", bLog, want)
+	}
+
+	// Reopening in a.db writes only a.db's log; b.db's log stays absent.
+	storeFlag = aPath
+	var reopenErr error
+	captureStdout(t, func() { reopenErr = reopenCmd.RunE(reopenCmd, []string{"1"}) })
+	if reopenErr != nil {
+		t.Fatalf("reopen a.db: %v", reopenErr)
+	}
+	data, err := os.ReadFile(aLog)
+	if err != nil {
+		t.Fatalf("a.db log missing: %v", err)
+	}
+	if !strings.Contains(string(data), `"item":"alpha"`) {
+		t.Fatalf("a.db log = %s, want the alpha event", data)
+	}
+	if _, err := os.Stat(bLog); !os.IsNotExist(err) {
+		t.Fatalf("reopening a.db created b.db's log (stat err %v)", err)
+	}
+}
+
+// m17: a failed report --out write must leave the previous report byte-identical
+// and remove its temporary file.
+func TestReportOutAtomicWriteFailureKeepsPreviousReport(t *testing.T) {
+	seedStore(t, ledger.Omission{Item: "atomic report", Reason: "r", Category: "test"})
+	dir := t.TempDir()
+	out := filepath.Join(dir, "report.md")
+	previous := []byte("# previous valid report\n")
+	if err := os.WriteFile(out, previous, 0o644); err != nil {
+		t.Fatalf("seed previous report: %v", err)
+	}
+	oldWrite := writeReportTemp
+	writeReportTemp = func(*os.File, []byte) error { return errors.New("simulated write failure") }
+	defer func() { writeReportTemp = oldWrite }()
+	reportSession, reportOut = "", out
+	defer func() { reportSession, reportOut = "", "" }()
+
+	if err := reportCmd.RunE(reportCmd, nil); err == nil {
+		t.Fatal("report --out must fail when the temporary write fails")
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("previous report disappeared: %v", err)
+	}
+	if !bytes.Equal(got, previous) {
+		t.Fatalf("previous report changed: got %q, want %q", got, previous)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "report.md" {
+		t.Fatalf("leftover temporary files after failed write: %v", entries)
+	}
+}
+
+// m17: on success the atomically written report equals stdout and prints the path.
+func TestReportOutMatchesStdout(t *testing.T) {
+	seedStore(t, ledger.Omission{Item: "atomic report", Reason: "r", Category: "test"})
+	reportSession, reportOut = "", ""
+	defer func() { reportSession, reportOut = "", "" }()
+	var stdoutErr error
+	out := captureStdout(t, func() { stdoutErr = reportCmd.RunE(reportCmd, nil) })
+	if stdoutErr != nil {
+		t.Fatalf("report stdout run: %v", stdoutErr)
+	}
+	reportPath := filepath.Join(t.TempDir(), "report.md")
+	reportOut = reportPath
+	var fileErr error
+	var confirm string
+	confirm = captureStdout(t, func() { fileErr = reportCmd.RunE(reportCmd, nil) })
+	if fileErr != nil {
+		t.Fatalf("report --out run: %v", fileErr)
+	}
+	got, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatalf("report --out wrote no file: %v", err)
+	}
+	if string(got) != out {
+		t.Fatalf("report file differs from stdout:\nfile:\n%s\nstdout:\n%s", got, out)
+	}
+	if !strings.Contains(confirm, reportPath) {
+		t.Fatalf("confirmation = %q, want it to name %s", confirm, reportPath)
+	}
+}
+
+// m20: unexpected positional arguments must fail with the documented error
+// shape before any store mutation or side effect.
+func TestPositionalArgsRejected(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "ledger.db")
+	storeFlag = storePath
+	defer func() {
+		storeFlag = ""
+		addItem, addReason, addFile, addCategory = "", "", "", ""
+		reportSession, reportOut = "", ""
+	}()
+
+	stderr, err := captureStderr(t, func() error {
+		return run([]string{"add", "--item", "parser unit test", "--reason", "deferred", "parser.go"})
+	})
+	if err == nil || !strings.HasPrefix(stderr, "omitledger:") {
+		t.Fatalf("add with positional: err=%v stderr=%q, want an omitledger-prefixed error", err, stderr)
+	}
+	if _, statErr := os.Stat(storePath); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected add created the store %s (stat err %v)", storePath, statErr)
+	}
+
+	stderr, err = captureStderr(t, func() error { return run([]string{"list", "open"}) })
+	if err == nil || !strings.HasPrefix(stderr, "omitledger:") {
+		t.Fatalf("list with positional: err=%v stderr=%q", err, stderr)
+	}
+	if _, statErr := os.Stat(storePath); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected list created the store %s (stat err %v)", storePath, statErr)
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	initStore := filepath.Join(t.TempDir(), "ledger.db")
+	storeFlag = initStore
+	stderr, err = captureStderr(t, func() error { return run([]string{"init", "extra"}) })
+	if err == nil || !strings.HasPrefix(stderr, "omitledger:") {
+		t.Fatalf("init with positional: err=%v stderr=%q", err, stderr)
+	}
+	if _, statErr := os.Stat(initStore); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected init created the store %s (stat err %v)", initStore, statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(home, ".claude", "skills", "omit-ledger", "SKILL.md")); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected init installed the skill (stat err %v)", statErr)
+	}
+
+	reportPath := filepath.Join(t.TempDir(), "report.md")
+	reportOut = reportPath
+	stderr, err = captureStderr(t, func() error { return run([]string{"report", "extra"}) })
+	if err == nil || !strings.HasPrefix(stderr, "omitledger:") {
+		t.Fatalf("report with positional: err=%v stderr=%q", err, stderr)
+	}
+	if _, statErr := os.Stat(reportPath); !os.IsNotExist(statErr) {
+		t.Fatalf("rejected report wrote %s (stat err %v)", reportPath, statErr)
+	}
+	reportOut = ""
+
+	stderr, err = captureStderr(t, func() error { return run([]string{"mcp", "extra"}) })
+	if err == nil || !strings.HasPrefix(stderr, "omitledger:") {
+		t.Fatalf("mcp with positional: err=%v stderr=%q", err, stderr)
+	}
+}
+
+// m20 control: the documented flag-based invocations and existing validators
+// keep working alongside the positional-arg rejection.
+func TestPositionalControlsStillWork(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "ledger.db")
+	storeFlag = storePath
+	defer func() {
+		storeFlag = ""
+		addItem, addReason, addFile, addCategory = "", "", "", ""
+		listStatus, reopenNote = "", ""
+	}()
+
+	addItem, addReason, addFile, addCategory = "", "", "", ""
+	stderr, err := captureStderr(t, func() error {
+		return run([]string{"add", "--item", "parser unit test", "--reason", "deferred", "--file", "parser.go"})
+	})
+	if err != nil {
+		t.Fatalf("valid add failed: %v (stderr %s)", err, stderr)
+	}
+	st, err := ledger.Open(storePath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	items, err := st.List(ledger.ListFilter{})
+	st.Close()
+	if err != nil || len(items) != 1 || items[0].File != "parser.go" {
+		t.Fatalf("recorded = %+v (err %v), want FILE parser.go", items, err)
+	}
+
+	addItem, addReason, addFile, addCategory = "", "", "", ""
+	stderr, err = captureStderr(t, func() error {
+		return run([]string{"add", "--item", "beta doc", "--reason", "r"})
+	})
+	if err != nil {
+		t.Fatalf("second add failed: %v (stderr %s)", err, stderr)
+	}
+	reopenNote = ""
+	stderr, err = captureStderr(t, func() error { return run([]string{"reopen", "1"}) })
+	if err != nil {
+		t.Fatalf("reopen failed: %v (stderr %s)", err, stderr)
+	}
+
+	var listErr error
+	var out string
+	out = captureStdout(t, func() { listErr = run([]string{"list", "--status", "open"}) })
+	if listErr != nil {
+		t.Fatalf("list --status open failed: %v", listErr)
+	}
+	if !strings.Contains(out, "beta doc") || strings.Contains(out, "parser unit test") {
+		t.Fatalf("list --status open output = %q, want only the open record", out)
+	}
+
+	for _, args := range [][]string{{"reopen", "1", "2"}, {"export", "json", "extra"}, {"reopen-log", "extra"}} {
+		stderr, err := captureStderr(t, func() error { return run(args) })
+		if err == nil || !strings.HasPrefix(stderr, "omitledger:") {
+			t.Fatalf("%v: err=%v stderr=%q, want an omitledger-prefixed error", args, err, stderr)
+		}
 	}
 }
