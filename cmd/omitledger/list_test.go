@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -94,6 +97,157 @@ func TestOmissionRowsUnknownStatusErrors(t *testing.T) {
 	for _, bad := range []string{"bogus", "Open", "CLOSED", "reopened "} {
 		if _, err := omissionRows(all, bad); err == nil {
 			t.Fatalf("status %q: expected error, got rows", bad)
+		}
+	}
+}
+
+// m5: the command path must reject an unknown --status instead of printing a
+// false "no <status> omissions recorded" and exiting 0.
+func TestListUnknownStatusExits(t *testing.T) {
+	seedStore(t, ledger.Omission{Item: "alpha", Reason: "r1"})
+	listStatus = ""
+	t.Cleanup(func() { listStatus = "" })
+
+	stderr, err := captureStderr(t, func() error {
+		return run([]string{"list", "--status", "bogus"})
+	})
+	if err == nil {
+		t.Fatal("list --status bogus must return an error")
+	}
+	if !strings.HasPrefix(stderr, "omitledger:") || !strings.Contains(stderr, "bogus") {
+		t.Fatalf("stderr = %q, want the omitledger-prefixed error naming the unknown status", stderr)
+	}
+	if strings.Contains(stderr, "no bogus omissions recorded") {
+		t.Fatalf("stderr = %q, want an error, not an empty-ledger message", stderr)
+	}
+}
+
+// m1: the milestone happy path through the real command surface — init
+// installs the embedded skill, the agent records two deliberate omissions,
+// list shows both reasons, reopen 1 marks the first re-requested and appends
+// the re-injection event, and the open view keeps absolute row numbers.
+func TestM1RecordAndListHappyPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OMITLEDGER_SESSION", "m1-test")
+	storePath := filepath.Join(t.TempDir(), "ledger.db")
+	storeFlag = storePath
+	t.Cleanup(func() {
+		storeFlag = ""
+		listStatus = ""
+		reopenNote = ""
+		addItem, addReason, addFile, addCategory = "", "", "", ""
+	})
+
+	var err error
+	out := captureStdout(t, func() { err = run([]string{"init"}) })
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if !strings.Contains(out, "omitledger ledger ready: "+storePath) {
+		t.Fatalf("init output = %q, want the ledger-ready line naming %s", out, storePath)
+	}
+	if !strings.Contains(out, "0 omission(s) recorded, 0 open") {
+		t.Fatalf("init output = %q, want the count line", out)
+	}
+	skillDest := filepath.Join(home, ".claude", "skills", "omit-ledger", "SKILL.md")
+	installed, err := os.ReadFile(skillDest)
+	if err != nil {
+		t.Fatalf("init did not install the skill at %s: %v", skillDest, err)
+	}
+	source, err := os.ReadFile(filepath.Join(repoRoot, "skills", "omit-ledger", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read source skill: %v", err)
+	}
+	if !bytes.Equal(installed, source) {
+		t.Fatal("installed skill bytes differ from skills/omit-ledger/SKILL.md")
+	}
+
+	for _, args := range [][]string{
+		{"add", "--item", "parser unit test", "--reason", "trivial getter, low risk", "--file", "parser.go", "--category", "test"},
+		{"add", "--item", "retry-path error log", "--reason", "rare branch, deferred to follow-up", "--file", "retry.go", "--category", "log"},
+	} {
+		var addErr error
+		captureStdout(t, func() { addErr = run(args) })
+		if addErr != nil {
+			t.Fatalf("%v: %v", args, addErr)
+		}
+	}
+
+	out = captureStdout(t, func() { err = run([]string{"list"}) })
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	for _, want := range []string{
+		"parser unit test", "trivial getter, low risk",
+		"retry-path error log", "rare branch, deferred to follow-up",
+		"2 omission(s)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("list output missing %q:\n%s", want, out)
+		}
+	}
+
+	out = captureStdout(t, func() {
+		err = run([]string{"reopen", "1", "--note", "needs the test"})
+	})
+	if err != nil {
+		t.Fatalf("reopen 1: %v", err)
+	}
+	if !strings.Contains(out, "reopened") || !strings.Contains(out, "parser unit test") {
+		t.Fatalf("reopen output = %q", out)
+	}
+	logPath, err := ledger.ReopenLogPath(storePath)
+	if err != nil {
+		t.Fatalf("reopen log path: %v", err)
+	}
+	logBytes, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("reopen log not written at %s: %v", logPath, err)
+	}
+	var event ledger.Omission
+	if err := json.Unmarshal(bytes.TrimSpace(logBytes), &event); err != nil {
+		t.Fatalf("reopen log line is not JSON: %v\n%s", err, logBytes)
+	}
+	if event.Item != "parser unit test" || event.ReopenNote != "needs the test" || event.Status != ledger.StatusReopened {
+		t.Fatalf("reopen event = %+v", event)
+	}
+
+	out = captureStdout(t, func() { err = run([]string{"list", "--status", "open"}) })
+	if err != nil {
+		t.Fatalf("list --status open: %v", err)
+	}
+	if strings.Contains(out, "parser unit test") {
+		t.Fatalf("open view still shows the reopened record:\n%s", out)
+	}
+	var openRow string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "retry-path error log") {
+			openRow = line
+		}
+	}
+	if openRow == "" {
+		t.Fatalf("open view missing the remaining record:\n%s", out)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(openRow), "2 ") {
+		t.Fatalf("open view row = %q, want absolute ledger position 2", openRow)
+	}
+	if !strings.Contains(out, "1 omission(s)") {
+		t.Fatalf("open view count missing:\n%s", out)
+	}
+}
+
+// m1: the installed skill snippet documents the record/list/reopen loop and
+// resolves the re-injection log through `omitledger reopen-log`.
+func TestAgentSkillDocumentsM1Commands(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "skills", "omit-ledger", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read skill: %v", err)
+	}
+	skill := string(raw)
+	for _, want := range []string{"omitledger add", "omitledger list", "omitledger reopen", "omitledger reopen-log"} {
+		if !strings.Contains(skill, want) {
+			t.Fatalf("skills/omit-ledger/SKILL.md is missing %q", want)
 		}
 	}
 }
