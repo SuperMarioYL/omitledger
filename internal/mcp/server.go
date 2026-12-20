@@ -36,13 +36,16 @@ func New(st *ledger.Store, version string) *Server {
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "list_omissions",
 		Description: "List recorded omissions, oldest first. Optional filters: status " +
-			"(open | reopened | resolved | closed), session_id, limit. Returns a JSON array.",
+			"(open | reopened | resolved | closed), session_id, limit. Returns a JSON array; each " +
+			"record carries an absolute 1-based `line` (its position in the full ledger), which " +
+			"filters and limits never renumber and reopen_omission accepts as a ref.",
 	}, s.list)
 	mcp.AddTool(s.server, &mcp.Tool{
 		Name: "reopen_omission",
 		Description: "Re-request a recorded omission: status becomes reopened and the item is " +
 			"appended to the per-ledger reopen log beside the ledger for re-injection into the next agent session. " +
-			"ref is an omission ULID or a 1-based line number from list_omissions.",
+			"ref is an omission ULID or the absolute 1-based `line` from list_omissions (same namespace " +
+			"as the CLI # column); numeric refs always resolve against the full ledger, never a filtered array position.",
 	}, s.reopen)
 	return s
 }
@@ -93,15 +96,37 @@ type listInput struct {
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// listedOmission is one list_omissions record: every Omission field plus the
+// absolute 1-based ledger line, computed from the full sorted ledger so a line
+// taken from any filtered or limited response resolves to the same record in
+// reopen_omission.
+type listedOmission struct {
+	ledger.Omission
+	Line int `json:"line"`
+}
+
 func (s *Server) list(_ context.Context, _ *mcp.CallToolRequest, in listInput) (*mcp.CallToolResult, any, error) {
+	all, err := s.store.List(ledger.ListFilter{})
+	if err != nil {
+		return nil, nil, err
+	}
+	lineByID := make(map[string]int, len(all))
+	for i, o := range all {
+		lineByID[o.ID] = i + 1
+	}
 	items, err := s.store.List(ledger.ListFilter{Status: in.Status, SessionID: in.SessionID, Limit: in.Limit})
 	if err != nil {
 		return nil, nil, err
 	}
-	if items == nil {
-		items = []ledger.Omission{} // render [] instead of null on an empty ledger
+	out := make([]listedOmission, len(items))
+	for i, o := range items {
+		line, ok := lineByID[o.ID]
+		if !ok {
+			return nil, nil, fmt.Errorf("omission %s missing from full ledger ordering", o.ID)
+		}
+		out[i] = listedOmission{Omission: o, Line: line}
 	}
-	data, err := json.MarshalIndent(items, "", "  ")
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode omissions: %w", err)
 	}

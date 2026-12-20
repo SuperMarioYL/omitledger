@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0] — 2026-12-20
+### Fixed — verified defects from the v0.4.0 source
+- MCP `list_omissions` now returns each record with an absolute 1-based `line` field computed from the full sorted ledger. Previously a filtered or limited listing renumbered rows from 1 while `reopen_omission` resolved numeric refs against the full ledger, so reopening the first row of `list_omissions {"status":"open"}` could silently mutate a different record. `reopen_omission` documents refs as a ULID or that absolute line, never a filtered array position.
+- `init` installs the agent skill embedded in the binary to `$HOME/.claude/skills/omit-ledger/SKILL.md` and prints the resolved path. The old output printed a clone-relative `cp skills/omit-ledger/SKILL.md …` command that failed from the user's repo root and left the skill uninstalled.
+- Each ledger gets its own re-injection log named after the DB basename (`<db-basename>.reopen.jsonl`) and a store path equal to its computed log path is rejected. Previously two ledgers in one directory shared `reopen.jsonl`, and a store named `reopen.jsonl` received appended event bytes inside its own SQLite file.
+- `report --out` writes atomically through a same-directory temporary file, sync and rename. A failed write (e.g. a full volume) now leaves the previous valid report byte-identical instead of truncating it to zero bytes.
+- A `~` ledger path fails loudly with an error naming the home directory when `HOME` is unset or empty, instead of silently creating a literal `./~` directory under the working directory.
+- Concurrent first opens of a fresh ledger converge on WAL without `SQLITE_BUSY` failures: `journal_mode(WAL)` is applied once in migration with bounded retry/backoff rather than as a per-connection DSN pragma that bypasses the 5000ms busy handler.
+- `init`, `add`, `list`, `report` and `mcp` reject unexpected positional arguments with the documented `omitledger: <message>` error and exit 1 before mutating the store, matching the sibling commands.
+
+### Changed
+- Version lockstep to 0.5.0 across `VERSION`, `omitledger --version`, `web/site.json` (`meta.content_version` and footer tag), both README hero lines, `docs/demo-results.json` and this changelog; `TestVersionLockstep` pins every surface.
+- The interactive TUI viewer remains the only stub command.
+
 ## [0.4.0] — 2026-11-18
 ### Fixed — four verified defects from the v0.3.0 source
 - The ledger now actually runs in WAL mode. The READMEs and the site promised "SQLite uses WAL", but the DSN set only `busy_timeout` and `foreign_keys`, so the database opened in rollback-journal mode and a reader blocked on the writer's exclusive lock. `journal_mode=WAL` is applied on open; existing ledgers are switched in place and keep every row.
@@ -56,3 +70,4 @@
 
 [0.3.0]: https://github.com/SuperMarioYL/omitledger/compare/v0.2.0...v0.3.0
 [0.4.0]: https://github.com/SuperMarioYL/omitledger/compare/v0.3.0...v0.4.0
+[0.5.0]: https://github.com/SuperMarioYL/omitledger/compare/v0.4.0...v0.5.0

@@ -74,6 +74,28 @@ func TestVersionLockstep(t *testing.T) {
 		if want := "`v" + version + "` · `Go 1.24+`"; !strings.Contains(string(raw), want) {
 			t.Fatalf("%s hero line is missing %q — bump every version surface in lockstep", readme, want)
 		}
+		// Demo/install captions must not keep a stale release or the old
+		// clone-relative skill install path.
+		if strings.Contains(string(raw), "0.4.0") {
+			t.Fatalf("%s still mentions the previous version 0.4.0", readme)
+		}
+		if strings.Contains(string(raw), "cp skills/omit-ledger") {
+			t.Fatalf("%s still prints the source-relative skill install command", readme)
+		}
+	}
+
+	// The site and recorded demo are versioned and caption-clean too.
+	for _, name := range []string{"web/site.json", "docs/demo-results.json"} {
+		raw, err := os.ReadFile(repoRoot + "/" + name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if strings.Contains(string(raw), "0.4.0") {
+			t.Fatalf("%s still mentions the previous version 0.4.0", name)
+		}
+		if strings.Contains(string(raw), "cp skills/omit-ledger") {
+			t.Fatalf("%s still contains the source-relative skill install command", name)
+		}
 	}
 
 	changelog, err := os.ReadFile(repoRoot + "/CHANGELOG.md")

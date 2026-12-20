@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver (no cgo → single static binary)
+	sqlite "modernc.org/sqlite" // pure-Go SQLite driver (no cgo → single static binary)
 )
 
 // DefaultStorePath is the ledger location relative to the working directory:
@@ -50,14 +50,14 @@ func Open(path string) (*Store, error) {
 	// a truncated file. url.URL escapes those characters and SQLite decodes
 	// them back, so every filesystem-legal path round-trips.
 	//
-	// journal_mode=WAL is what the READMEs and the site promise: the documented
-	// default journal is rollback ("delete"), which makes a reader block on the
-	// writer's exclusive lock. journal_mode is a persistent DB property, so the
-	// pragma applied on open both enables it and keeps existing ledgers working.
+	// journal_mode=WAL is applied once in migrate(), not per connection: a
+	// journal-mode switch in the DSN runs on every connection open and SQLite
+	// returns SQLITE_BUSY immediately (bypassing the busy handler), which made
+	// concurrent first opens drop writes.
 	dsn := (&url.URL{
 		Scheme:   "file",
 		Path:     abs,
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(on)&_pragma=journal_mode(WAL)",
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(on)",
 	}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -85,7 +85,11 @@ func resolveStorePath(path string) (string, error) {
 	if path == "" {
 		path = DefaultStorePath
 	}
-	abs, err := filepath.Abs(expandHomePath(path))
+	expanded, err := expandHomePath(path)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(expanded)
 	if err != nil {
 		return "", fmt.Errorf("resolve store path: %w", err)
 	}
@@ -96,14 +100,18 @@ func resolveStorePath(path string) (string, error) {
 // The documented global-ledger path (~/.omitledger/ledger.db via
 // OMITLEDGER_STORE) relies on this: without expansion the literal "~" becomes
 // a directory in the working directory and the ledger silently lands in the
-// wrong place. Other ~-prefixed forms (~user/…) are returned unchanged.
-func expandHomePath(p string) string {
+// wrong place. When home cannot be resolved (HOME unset or empty) a ~ path
+// fails loudly instead of degrading to that literal directory. Other
+// ~-prefixed forms (~user/…) are returned unchanged.
+func expandHomePath(p string) (string, error) {
 	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(p, "~"))
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expand ~ in store path %q: cannot resolve home directory: %w", p, err)
 		}
+		return filepath.Join(home, strings.TrimPrefix(p, "~")), nil
 	}
-	return p
+	return p, nil
 }
 
 // Close releases the database handle.
@@ -131,7 +139,53 @@ CREATE INDEX IF NOT EXISTS idx_omissions_session ON omissions(session_id);
 	if err != nil {
 		return fmt.Errorf("migrate ledger schema: %w", err)
 	}
-	return nil
+	return s.ensureWAL()
+}
+
+// ensureWAL enables the documented WAL journal mode once per database. The
+// journal-mode switch returns SQLITE_BUSY immediately rather than waiting on
+// the busy handler, so concurrent first opens retry with bounded backoff and
+// converge as soon as one opener has switched the file.
+func (s *Store) ensureWAL() error {
+	const maxAttempts = 20
+	backoff := 5 * time.Millisecond
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var mode string
+		if err := s.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+			return fmt.Errorf("read journal_mode: %w", err)
+		}
+		if strings.EqualFold(mode, "wal") {
+			return nil
+		}
+		var got string
+		err := s.db.QueryRow(`PRAGMA journal_mode=WAL`).Scan(&got)
+		if err == nil {
+			if strings.EqualFold(got, "wal") {
+				return nil
+			}
+			err = fmt.Errorf("journal_mode = %q, want wal", got)
+		}
+		if !isSQLiteBusy(err) {
+			return fmt.Errorf("enable WAL journal mode: %w", err)
+		}
+		if attempt+1 < maxAttempts {
+			time.Sleep(backoff)
+			if backoff < 200*time.Millisecond {
+				backoff *= 2
+			}
+		}
+	}
+	return fmt.Errorf("enable WAL journal mode: database stayed busy after %d attempts", maxAttempts)
+}
+
+// isSQLiteBusy reports whether err is SQLITE_BUSY (including extended busy
+// codes such as SQLITE_BUSY_SNAPSHOT, which share the low byte 5).
+func isSQLiteBusy(err error) bool {
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		return se.Code()&0xff == 5
+	}
+	return false
 }
 
 // Add records a new omission and returns the stored record (with ID and

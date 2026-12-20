@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -174,9 +175,43 @@ func TestExpandHomePath(t *testing.T) {
 		{"~user/ledger.db", "~user/ledger.db"}, // only ~/ is documented
 	}
 	for _, c := range cases {
-		if got := expandHomePath(c.in); got != c.want {
+		got, err := expandHomePath(c.in)
+		if err != nil {
+			t.Fatalf("expandHomePath(%q): %v", c.in, err)
+		}
+		if got != c.want {
 			t.Fatalf("expandHomePath(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// m18: when HOME is unavailable a ~ path must fail loudly instead of degrading
+// to a literal ./~ directory under the working directory.
+func TestTildePathFailsWithoutHome(t *testing.T) {
+	for _, mode := range []string{"unset", "empty"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("HOME", "")
+			if mode == "unset" {
+				os.Unsetenv("HOME")
+			}
+			for _, p := range []string{"~", "~/.omitledger/ledger.db", "~/.omitledger-global/ledger.db"} {
+				if _, err := expandHomePath(p); err == nil {
+					t.Fatalf("expandHomePath(%q): expected an error naming the home directory", p)
+				} else if !strings.Contains(err.Error(), "home") {
+					t.Fatalf("expandHomePath(%q) error = %v, want it to mention the home directory", p, err)
+				}
+				if _, err := Open(p); err == nil {
+					t.Fatalf("Open(%q): expected an error", p)
+				}
+			}
+			// Non-tilde paths keep working without HOME.
+			plain := filepath.Join(t.TempDir(), "ledger.db")
+			s, err := Open(plain)
+			if err != nil {
+				t.Fatalf("Open(plain): %v", err)
+			}
+			s.Close()
+		})
 	}
 }
 
@@ -502,6 +537,58 @@ func TestReopenLogPathDistinctPerLedger(t *testing.T) {
 	}
 	if want := filepath.Join(dir, "b.db"+ReopenLogSuffix); b != want {
 		t.Fatalf("b log = %q, want %q", b, want)
+	}
+}
+
+// m19: concurrent first opens must converge on WAL without dropping writes to
+// SQLITE_BUSY from per-connection journal-mode switches.
+func TestConcurrentFirstOpensConvergeOnWAL(t *testing.T) {
+	const workers = 8
+	for trial := 0; trial < 10; trial++ {
+		path := filepath.Join(t.TempDir(), "ledger.db")
+		errs := make(chan error, workers)
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				s, err := Open(path)
+				if err != nil {
+					errs <- fmt.Errorf("open worker %d: %w", i, err)
+					return
+				}
+				defer s.Close()
+				if _, err := s.Add(Omission{Item: fmt.Sprintf("worker-%d", i), Reason: "r"}); err != nil {
+					errs <- fmt.Errorf("add worker %d: %w", i, err)
+				}
+			}(i)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("trial %d: %v", trial, err)
+		}
+
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("trial %d reopen: %v", trial, err)
+		}
+		var mode string
+		if err := s.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+			s.Close()
+			t.Fatalf("trial %d journal_mode: %v", trial, err)
+		}
+		items, err := s.List(ListFilter{})
+		s.Close()
+		if err != nil {
+			t.Fatalf("trial %d list: %v", trial, err)
+		}
+		if !strings.EqualFold(mode, "wal") {
+			t.Fatalf("trial %d journal_mode = %q, want wal", trial, mode)
+		}
+		if len(items) != workers {
+			t.Fatalf("trial %d stored %d omissions, want %d", trial, len(items), workers)
+		}
 	}
 }
 

@@ -56,12 +56,12 @@ func MatchesStatus(o Omission, status string) bool {
 // Category buckets the kind of thing that was skipped. Free-form strings are
 // tolerated on read; these are the canonical values the agent skill emits.
 const (
-	CategoryTest    = "test"
-	CategoryFile    = "file"
-	CategorySection = "section"
+	CategoryTest     = "test"
+	CategoryFile     = "file"
+	CategorySection  = "section"
 	CategoryRefactor = "refactor"
-	CategoryDoc     = "doc"
-	CategoryLog     = "log"
+	CategoryDoc      = "doc"
+	CategoryLog      = "log"
 )
 
 // Omission is a single deliberately-skipped item, captured at decision time.
