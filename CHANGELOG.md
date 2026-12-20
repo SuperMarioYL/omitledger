@@ -10,9 +10,13 @@
 - Concurrent first opens of a fresh ledger converge on WAL without `SQLITE_BUSY` failures: `journal_mode(WAL)` is applied once in migration with bounded retry/backoff rather than as a per-connection DSN pragma that bypasses the 5000ms busy handler.
 - `init`, `add`, `list`, `report` and `mcp` reject unexpected positional arguments with the documented `omitledger: <message>` error and exit 1 before mutating the store, matching the sibling commands.
 
+### Added
+- Tagged `v*.*.*` releases build downloadable Linux, macOS and Windows binaries (amd64/arm64) plus `checksums.txt` through GoReleaser (`.goreleaser.yaml` and `.github/workflows/release.yml`).
+
 ### Changed
 - Version lockstep to 0.5.0 across `VERSION`, `omitledger --version`, `web/site.json` (`meta.content_version` and footer tag), both README hero lines, `docs/demo-results.json` and this changelog; `TestVersionLockstep` pins every surface.
-- The interactive TUI viewer remains the only stub command.
+- The recorded demo output in `docs/demo-results.json`, both READMEs and `web/site.json` comes from one real v0.5.0 run and is pinned by `TestRecordedDemoSharedAcrossSurfaces`.
+- The interactive TUI viewer remains unimplemented: `internal/tui` is a placeholder and no CLI command is wired.
 
 ## [0.4.0] — 2026-11-18
 ### Fixed — four verified defects from the v0.3.0 source

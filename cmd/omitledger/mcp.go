@@ -6,10 +6,10 @@ import (
 	mcpserver "github.com/SuperMarioYL/omitledger/internal/mcp"
 )
 
-// mcpCmd is the m2 milestone: native MCP server mode. It exposes the ledger
-// as record_omission / list_omissions / reopen_omission tools over stdio so
+// mcpCmd runs the native MCP server mode. It exposes the ledger as
+// record_omission / list_omissions / reopen_omission tools over stdio so
 // agents call the ledger directly instead of shelling out; the interactive
-// TUI viewer (internal/tui) remains the only stub surface.
+// TUI viewer is not implemented yet.
 var mcpCmd = &cobra.Command{
 	Use:   "mcp",
 	Short: "Run as an MCP server over stdio (record_omission / list_omissions / reopen_omission)",

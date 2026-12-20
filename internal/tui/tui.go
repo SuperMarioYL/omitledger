@@ -1,29 +1,28 @@
-// Package tui hosts the interactive ledger viewer (m2 milestone): a
-// charmbracelet/bubbles-based table with cursor-selectable reopen. m1 ships
-// the CLI `list` table view only; this package is the reserved home for the
-// interactive viewer.
+// Package tui reserves the interactive ledger viewer surface: a
+// charmbracelet/bubbles-based table with cursor-selectable reopen. The CLI
+// `list` table view is the current review surface; this package is a
+// placeholder and is not wired into the command tree yet.
 package tui
 
 import (
 	"errors"
 
-	// Pinned for the m2 milestone: the interactive viewer will be built on
-	// charmbracelet/bubbles. m1 blank-imports the table subpackage so the
-	// dependency is present and go.mod reflects the planned stack; no m2 code yet.
+	// Pinned for the planned interactive viewer, which will build on
+	// charmbracelet/bubbles. The blank import keeps the dependency present in
+	// go.mod for the planned stack; no viewer code ships yet.
 	_ "github.com/charmbracelet/bubbles/table"
 )
 
-// ErrNotImplemented is returned by stubs until the m2 milestone lands.
-var ErrNotImplemented = errors.New("omitledger tui: not implemented until m2")
+// ErrNotImplemented is returned while the interactive viewer is a placeholder.
+var ErrNotImplemented = errors.New("omitledger tui: interactive viewer is not implemented")
 
-// Viewer is the m2 interactive viewer stub.
+// Viewer is the placeholder interactive viewer.
 type Viewer struct {
-	// TODO(m2): bubbles table.Model + a *ledger.Store.
+	// TODO: bubbles table.Model + a *ledger.Store.
 }
 
-// New returns a stub viewer.
+// New returns a placeholder viewer.
 func New() *Viewer { return &Viewer{} }
 
-// Run launches the interactive viewer with cursor-selectable reopen.
-// Implemented in m2.
+// Run reports that the interactive viewer is not implemented.
 func (v *Viewer) Run() error { return ErrNotImplemented }

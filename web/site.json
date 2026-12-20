@@ -117,15 +117,15 @@
           "en": "How it works"
         },
         "body": {
-          "zh": "Cobra CLI 把 add/list/reopen 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态并向台账旁按数据库名命名的重注入日志追加重请求事件，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 仍为占位）。",
-          "en": "The Cobra CLI maps add/list/reopen to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state and appends a re-request event to the per-ledger reopen log beside the ledger; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI remains a placeholder)."
+          "zh": "Cobra CLI 把 add/list/reopen 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态并向台账旁按数据库名命名的重注入日志追加重请求事件，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 尚未实现）。",
+          "en": "The Cobra CLI maps add/list/reopen to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state and appends a re-request event to the per-ledger reopen log beside the ledger; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI is not implemented yet)."
         },
         "image": {
           "light": "/assets/presentation/architecture-light.svg",
           "dark": "/assets/presentation/architecture-dark.svg",
           "alt": {
-            "zh": "Cobra CLI 把 add/list/reopen 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 仍为占位）。",
-            "en": "The Cobra CLI maps add/list/reopen to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI remains a placeholder)."
+            "zh": "Cobra CLI 把 add/list/reopen 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 尚未实现）。",
+            "en": "The Cobra CLI maps add/list/reopen to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI is not implemented yet)."
           },
           "mobile": {
             "light": "/assets/presentation/architecture-mobile-light.svg",
@@ -200,7 +200,7 @@
           "en": "The same item moves from open to reopened with a note requesting retry-branch coverage."
         },
         "command": "bash examples/presentation-demo.sh",
-        "output": "recorded omission 000T0ZPHK7EB5WN6SCHAH9546H\n  item:     retry-path test\n  file:     retry.go\n  category: test\n  reason:   deferred during initial implementation\n  session:  presentation-demo\n#  ID                          STATUS  CATEGORY  FILE      ITEM             REASON\n1  000T0ZPHK7EB5WN6SCHAH9546H  open    test      retry.go  retry-path test  deferred during initial implementation\n\n1 omission(s)\nreopened 000T0ZPHK7EB5WN6SCHAH9546H: retry-path test\n  note: cover the retry branch\n#  ID                          STATUS    CATEGORY  FILE      ITEM             REASON\n1  000T0ZPHK7EB5WN6SCHAH9546H  reopened  test      retry.go  retry-path test  deferred during initial implementation\n\n1 omission(s)\n",
+        "output": "recorded omission 000T5579BK6Z7G3AJ3JNXQ4M6X\n  item:     retry-path test\n  file:     retry.go\n  category: test\n  reason:   deferred during initial implementation\n  session:  presentation-demo\n#  ID                          STATUS  CATEGORY  FILE      ITEM             REASON\n1  000T5579BK6Z7G3AJ3JNXQ4M6X  open    test      retry.go  retry-path test  deferred during initial implementation\n\n1 omission(s)\nreopened 000T5579BK6Z7G3AJ3JNXQ4M6X: retry-path test\n  note: cover the retry branch\n#  ID                          STATUS    CATEGORY  FILE      ITEM             REASON\n1  000T5579BK6Z7G3AJ3JNXQ4M6X  reopened  test      retry.go  retry-path test  deferred during initial implementation\n\n1 omission(s)\n",
         "image": "/assets/presentation/demo-0-light.svg",
         "imageDark": "/assets/presentation/demo-0-dark.svg"
       }
@@ -238,8 +238,8 @@
       "en": "Records are caller statements: missing entries do not establish absence of omissions, and reopened does not mean completed."
     },
     {
-      "zh": "`omitledger mcp` 提供三个 MCP 工具；交互式 TUI 查看器仍是占位命令，不提供交互界面。",
-      "en": "`omitledger mcp` serves the three MCP tools; the interactive TUI viewer is still a placeholder command without an interface."
+      "zh": "`omitledger mcp` 提供三个 MCP 工具；交互式 TUI 查看器尚未实现，也没有对应的 CLI 命令。",
+      "en": "`omitledger mcp` serves the three MCP tools; the interactive TUI viewer is not implemented and has no CLI command yet."
     }
   ],
   "footer": {
