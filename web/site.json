@@ -11,6 +11,7 @@
   "meta": {
     "visual_profile": "neon-particle",
     "content_version": "0.5.0",
+    "source_version": "0.5.0",
     "demo_source": "docs/demo-results.json"
   },
   "hero": {
@@ -117,15 +118,15 @@
           "en": "How it works"
         },
         "body": {
-          "zh": "Cobra CLI 把 add/list/reopen 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态并向台账旁按数据库名命名的重注入日志追加重请求事件，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 尚未实现）。",
-          "en": "The Cobra CLI maps add/list/reopen to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state and appends a re-request event to the per-ledger reopen log beside the ledger; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI is not implemented yet)."
+          "zh": "Cobra CLI 把 add/list/reopen/report/export 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态并向台账旁按数据库名命名的重注入日志追加重请求事件，不会自动执行被省略的任务；omitledger reopen-log 打印日志的实际路径；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 尚未实现）。",
+          "en": "The Cobra CLI maps add/list/reopen/report/export to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state and appends a re-request event to the per-ledger reopen log beside the ledger; it does not execute omitted work. omitledger reopen-log prints the log’s actual path; mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI is not implemented yet)."
         },
         "image": {
           "light": "/assets/presentation/architecture-light.svg",
           "dark": "/assets/presentation/architecture-dark.svg",
           "alt": {
-            "zh": "Cobra CLI 把 add/list/reopen 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 尚未实现）。",
-            "en": "The Cobra CLI maps add/list/reopen to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI is not implemented yet)."
+            "zh": "Cobra CLI 把 add/list/reopen/report/export 映射到 ledger.Store。SQLite 保存 Omission 的类别、目标文件、会话、状态与复核备注。reopen 更新台账状态，不会自动执行被省略的任务；mcp 在 stdio 上暴露 record_omission / list_omissions / reopen_omission 三个工具（交互式 TUI 尚未实现）。",
+            "en": "The Cobra CLI maps add/list/reopen/report/export to ledger.Store. SQLite stores an Omission’s category, target file, session, status and review note. reopen updates ledger state; it does not execute omitted work. mcp exposes the record_omission / list_omissions / reopen_omission tools over stdio (the interactive TUI is not implemented yet)."
           },
           "mobile": {
             "light": "/assets/presentation/architecture-mobile-light.svg",
@@ -163,9 +164,10 @@
           "en": "Usage"
         },
         "body": {
-          "zh": "可以在 Agent 工作流中显式调用 CLI，也可参考自带的技能片段。它依赖调用方主动记录，不会扫描代码推断遗漏，也不判断理由是否合理。",
-          "en": "Workflows can explicitly call the CLI or use the supplied skill snippet as guidance. Recording is cooperative: it does not infer omissions from code or decide whether a reason is justified."
-        }
+          "zh": "常用入口是 init/add/list/reopen/reopen-log/report/export/mcp。--item 与 --reason 必填；reopen 接受稳定 ID 或 # 行号；init 会把内嵌技能安装到 ~/.claude/skills/omit-ledger/SKILL.md 并打印实际路径。",
+          "en": "The main entry points are init/add/list/reopen/reopen-log/report/export/mcp. --item and --reason are required; reopen accepts a stable ID or the # row number; init installs the embedded skill to ~/.claude/skills/omit-ledger/SKILL.md and prints the resolved path."
+        },
+        "code": "./bin/omitledger init\n./bin/omitledger add --item \"API example\" --reason \"deferred for review\" --file README.md --category doc\n./bin/omitledger list --status open\n./bin/omitledger reopen 1 --note \"include a complete request\"\n./bin/omitledger reopen-log\n./bin/omitledger report\n./bin/omitledger export json > omissions.json\n./bin/omitledger mcp"
       },
       {
         "title": {
@@ -173,8 +175,8 @@
           "en": "Configuration"
         },
         "body": {
-          "zh": "台账位置优先级：`--store` > `OMITLEDGER_STORE` > `.omitledger/ledger.db`。会话优先读取 `OMITLEDGER_SESSION`、CLAUDE_SESSION_ID、CURSOR_SESSION_ID，最终回退 local。SQLite 使用 WAL 与 5000ms busy timeout。重注入日志 `<db-basename>.reopen.jsonl` 始终位于台账数据库旁（默认 `.omitledger/ledger.db.reopen.jsonl`），覆盖台账位置后随之移动；`omitledger reopen-log` 打印它的实际绝对路径。",
-          "en": "Ledger location precedence is `--store` > `OMITLEDGER_STORE` > `.omitledger/ledger.db`. Session precedence is `OMITLEDGER_SESSION`, CLAUDE_SESSION_ID, CURSOR_SESSION_ID, then local. SQLite uses WAL and a 5000ms busy timeout. The per-ledger re-injection log `<db-basename>.reopen.jsonl` always sits beside the ledger DB (default `.omitledger/ledger.db.reopen.jsonl`), follows any location override, and `omitledger reopen-log` prints its actual absolute path."
+          "zh": "台账位置优先级：--store > OMITLEDGER_STORE > .omitledger/ledger.db。会话优先读取 OMITLEDGER_SESSION、CLAUDE_SESSION_ID、CURSOR_SESSION_ID，最终回退 local。SQLite 使用 WAL 与 5000ms busy timeout。重注入日志 <db-basename>.reopen.jsonl 始终位于台账数据库旁（默认 .omitledger/ledger.db.reopen.jsonl），覆盖台账位置后随之移动；omitledger reopen-log 打印它的实际绝对路径。",
+          "en": "Ledger location precedence is --store > OMITLEDGER_STORE > .omitledger/ledger.db. Session precedence is OMITLEDGER_SESSION, CLAUDE_SESSION_ID, CURSOR_SESSION_ID, then local. SQLite uses WAL and a 5000ms busy timeout. The per-ledger re-injection log <db-basename>.reopen.jsonl always sits beside the ledger DB (default .omitledger/ledger.db.reopen.jsonl), follows any location override, and omitledger reopen-log prints its actual absolute path."
         }
       }
     ]
@@ -212,8 +214,8 @@
       "en": "Start with complete input"
     },
     "body": {
-      "zh": "需要 Go 1.24+。使用纯 Go SQLite 驱动。下方脚本只操作临时数据库，不修改被提及的 retry.go。",
-      "en": "Requires Go 1.24+ and uses a pure-Go SQLite driver. The script operates only on a temporary database and does not change the referenced retry.go."
+      "zh": "需要 Go 1.24+，使用纯 Go SQLite 驱动；也可从 GitHub Releases 下载 Linux、macOS、Windows（amd64/arm64）预编译二进制。下方脚本只操作临时数据库，不修改被提及的 retry.go。",
+      "en": "Requires Go 1.24+ and uses a pure-Go SQLite driver; prebuilt Linux, macOS and Windows binaries (amd64/arm64) are also available from GitHub Releases. The script operates only on a temporary database and does not change the referenced retry.go."
     },
     "steps": [
       {
@@ -238,8 +240,8 @@
       "en": "Records are caller statements: missing entries do not establish absence of omissions, and reopened does not mean completed."
     },
     {
-      "zh": "`omitledger mcp` 提供三个 MCP 工具；交互式 TUI 查看器尚未实现，也没有对应的 CLI 命令。",
-      "en": "`omitledger mcp` serves the three MCP tools; the interactive TUI viewer is not implemented and has no CLI command yet."
+      "zh": "omitledger mcp 提供三个 MCP 工具；交互式 TUI 查看器尚未实现，也没有对应的 CLI 命令。",
+      "en": "omitledger mcp serves the three MCP tools; the interactive TUI viewer is not implemented and has no CLI command yet."
     }
   ],
   "footer": {
